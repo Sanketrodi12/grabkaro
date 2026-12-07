@@ -63,6 +63,11 @@ def render_page(miniapp: bool = False) -> str:
         html = html.replace("%%AD_TOP%%", ad_html("miniapp_top", "MINI APP TOP"))
         html = html.replace("%%AD_BELOW%%", ad_html("miniapp_below", "MINI APP BELOW"))
         html = html.replace("%%AD_GATE1%%", "").replace("%%AD_GATE2%%", "").replace("%%AD_GATE3%%", "")
+        # Mini App pre-roll gate: 3 steps reusing the existing miniapp slots
+        # (miniapp_top -> miniapp_below -> miniapp_top). No new ads.py keys.
+        html = html.replace("%%AD_MGATE1%%", ad_html("miniapp_top", "MINI APP AD 1 OF 3"))
+        html = html.replace("%%AD_MGATE2%%", ad_html("miniapp_below", "MINI APP AD 2 OF 3"))
+        html = html.replace("%%AD_MGATE3%%", ad_html("miniapp_top", "MINI APP AD 3 OF 3"))
         html = html.replace("%%AD_BLOG1%%", "").replace("%%AD_BLOG2%%", "")
         html = html.replace("%%VIDEO_AD%%", "")
         html = html.replace("%%SOCIALBAR%%", "")
@@ -79,6 +84,7 @@ def render_page(miniapp: bool = False) -> str:
         html = html.replace("%%AD_GATE1%%", ad_html("gate_1", "PROCESSING 1"))
         html = html.replace("%%AD_GATE2%%", ad_html("gate_2", "PROCESSING 2"))
         html = html.replace("%%AD_GATE3%%", ad_html("gate_3", "PROCESSING 3"))
+        html = html.replace("%%AD_MGATE1%%", "").replace("%%AD_MGATE2%%", "").replace("%%AD_MGATE3%%", "")
         html = html.replace("%%AD_BLOG1%%", ad_html("blog_mid_1", "BLOG AD 1"))
         html = html.replace("%%AD_BLOG2%%", ad_html("blog_mid_2", "BLOG AD 2"))
         html = html.replace("%%VIDEO_AD%%", AD_SNIPPETS.get("site_video", ""))
@@ -346,6 +352,11 @@ PAGE = r"""
                  font-weight:800; background:#e2e8f0; color:#94a3b8; cursor:not-allowed; margin-top:6px; }
   #continueBtn.ready { background:#22c55e; color:#fff; cursor:pointer; box-shadow: 0 5px 16px rgba(34,197,94,.35); }
   #botBig { display:none; margin-top:14px; }
+  /* --- mini app pre-roll ad-gate (3 short ads, then results unlock) --- */
+  #mgate { display:none; background:#ffffff; border:1px solid #e2e8f0; border-radius:14px;
+           padding:18px 16px; margin-top:12px; text-align:center; }
+  #mgate h3 { margin:4px 0 6px; font-size:18px; color:#0f172a; }
+  #mgateStatus { font-size:19px; font-weight:800; color:#2563eb; margin:10px 0 8px; }
   /* --- bottom popup (completion moment) --- */
   #botPopup { position:fixed; left:0; right:0; bottom:0; z-index:50; transform:translateY(110%);
               transition:transform .45s ease; background:#ffffff; border-top:3px solid #229ed9;
@@ -445,6 +456,17 @@ PAGE = r"""
       %%AD_GATE2%%
       %%AD_GATE3%%
       <button id="continueBtn" disabled>🔒 Please wait…</button>
+    </div>
+
+    <div id="mgate">
+      <h3>🎬 Your video is ready!</h3>
+      <div id="mgateStatus">Ad 1 of 3 — your video plays in 8s</div>
+      <div class="pbar"><div id="mpfill"></div></div>
+      <div class="warn">⚠️ If you close this page, you will lose your reward.</div>
+      <div class="mgate-step" id="mgateStep1">%%AD_MGATE1%%</div>
+      <div class="mgate-step" id="mgateStep2" style="display:none">%%AD_MGATE2%%</div>
+      <div class="mgate-step" id="mgateStep3" style="display:none">%%AD_MGATE3%%</div>
+      <div class="gate-sub">Please wait — your video unlocks after the ads.</div>
     </div>
 
     <div id="results"></div>
@@ -748,6 +770,42 @@ function human(n){ if(!n && n!==0) return ''; const u=['B','KB','MB','GB','TB'];
 const GATE_SECONDS = 20;
 let _pending = null, _pendingErr = null, _resolveDone = false, _countDone = false;
 
+// --- Mini App pre-roll gate: 3 ad steps x ~8s each, then results unlock. ---
+// Results are rendered ONLY after the last step finishes; leaving the page
+// mid-gate unlocks nothing (same philosophy as the website gate).
+const MGATE_STEPS = 3, MGATE_SECONDS = 8;
+let _mgateTimer = null;
+
+function runMiniGate(done) {
+  const gate = $('mgate');
+  gate.style.display = 'block';
+  let step = 0;
+  const setStatus = left => {
+    $('mgateStatus').textContent = 'Ad ' + (step + 1) + ' of ' + MGATE_STEPS +
+      ' — your video plays in ' + Math.ceil(left) + 's';
+  };
+  const showStep = () => {
+    for (let i = 1; i <= MGATE_STEPS; i++)
+      $('mgateStep' + i).style.display = (i === step + 1) ? 'block' : 'none';
+    setStatus(MGATE_SECONDS);
+    $('mpfill').style.width = (step / MGATE_STEPS * 100) + '%';
+    const t0 = Date.now();
+    clearInterval(_mgateTimer);
+    _mgateTimer = setInterval(() => {
+      const left = Math.max(0, MGATE_SECONDS - (Date.now() - t0) / 1000);
+      setStatus(left);
+      $('mpfill').style.width = ((step + (1 - left / MGATE_SECONDS)) / MGATE_STEPS * 100) + '%';
+      if (left <= 0) {
+        clearInterval(_mgateTimer);
+        step++;
+        if (step < MGATE_STEPS) showStep();
+        else { gate.style.display = 'none'; done(); }
+      }
+    }, 200);
+  };
+  showStep();
+}
+
 function renderResult(data) {
   if (data.platform === 'terabox') renderTerabox(data);
   else if (data.platform === 'diskwala') renderDiskwala(data);
@@ -776,6 +834,9 @@ $('go').onclick = async () => {
   $('botPopup').classList.remove('show');
   if (!url) { err.textContent = 'Please paste a link first.'; err.style.display='block'; return; }
   $('go').disabled = true;
+  _pending = null; _pendingErr = null; _resolveDone = false; _countDone = false;
+  clearInterval(_mgateTimer); _mgateTimer = null;
+  $('mgate').style.display = 'none';
 
   const fetchPromise = (async () => {
     try {
@@ -789,13 +850,20 @@ $('go').onclick = async () => {
   })();
 
   if (window.__MINIAPP__) {
-    // Mini App: direct flow, no ad-gate.
+    // Mini App: resolve first, then the short pre-roll ad-gate (3 x ~8s);
+    // the player + download button are revealed only after it completes.
     $('spin').style.display = 'block';
     await fetchPromise;
     $('spin').style.display = 'none';
-    $('go').disabled = false;
-    if (_pendingErr) { err.textContent = '❌ ' + _pendingErr; err.style.display = 'block'; }
-    else renderResult(_pending);
+    if (_pendingErr) {
+      $('go').disabled = false;
+      err.textContent = '❌ ' + _pendingErr; err.style.display = 'block';
+      return;
+    }
+    runMiniGate(() => {
+      $('go').disabled = false;
+      renderResult(_pending);
+    });
     return;
   }
 
@@ -891,7 +959,7 @@ def index():
 
 @app.get("/miniapp")
 def miniapp():
-    """Telegram Mini App version of the same tool (direct flow, no ad-gate)."""
+    """Telegram Mini App version (short 3 x ~8s pre-roll ad-gate, then results)."""
     return render_page(miniapp=True)
 
 
