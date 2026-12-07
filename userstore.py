@@ -61,7 +61,7 @@ def _conn():
     os.makedirs(DATA_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
-        for _attempt in range(50):
+    for _attempt in range(50):
         try: conn.execute("PRAGMA journal_mode=WAL"); break
         except sqlite3.OperationalError: time.sleep(0.2)
     return conn
