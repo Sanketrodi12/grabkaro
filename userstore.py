@@ -24,6 +24,11 @@ Plans:
   "pack15"    Rs 21  -> 15 days unlimited
   "pack30"    Rs 39  -> 30 days unlimited
 
+Owner exemption: the admin identity (ADMIN_TELEGRAM_ID /
+ADMIN_TELEGRAM_USERNAME above) is treated as permanently premium by
+check_quota() — no download counting, no limit, and (via the "admin"
+flag in the quota dict) no ad step / ad-gate anywhere.
+
 NOTE: on Render's free tier the filesystem is ephemeral — this DB is
 wiped on every redeploy/restart. Acceptable for v1 testing only.
 """
@@ -57,17 +62,48 @@ PLANS = {
 _LOCK = threading.Lock()
 
 
+def _is_locked(exc) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
+def _ensure_wal(conn):
+    """Best-effort switch to WAL journal mode.
+
+    start.sh launches the bot and the web server in the same container;
+    both import this module at the same instant and race to initialise
+    the DB. Setting WAL needs a brief exclusive lock, so a bare
+    ``PRAGMA journal_mode=WAL`` from the losing process used to raise
+    ``sqlite3.OperationalError: database is locked`` and kill it
+    (Render deploy crash, 2026-12-07). WAL persists in the DB file once
+    set, so if the other process already set it — or still holds the
+    lock after all retries — this is a no-op success: it must never
+    raise. The schema init in _init() retries as well, and every
+    connection carries a busy timeout, so the DB stays fully usable.
+    """
+    for attempt in range(20):
+        try:
+            row = conn.execute("PRAGMA journal_mode").fetchone()
+            if row and str(row[0]).lower() == "wal":
+                return
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if not _is_locked(exc) or attempt == 19:
+                return
+            time.sleep(0.5)
+
+
 def _conn():
     os.makedirs(DATA_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    for _attempt in range(50):
-        try: conn.execute("PRAGMA journal_mode=WAL"); break
-        except sqlite3.OperationalError: time.sleep(0.2)
+    conn.execute("PRAGMA busy_timeout=30000")
+    _ensure_wal(conn)
     return conn
 
 
-def _init():
+def _init_once():
     with _LOCK, _conn() as conn:
         conn.executescript(
             """
@@ -113,11 +149,22 @@ def _init():
             pass
 
 
-for _attempt in range(50):
-    try: _init(); break
-    except sqlite3.OperationalError: time.sleep(0.2)
-else:
-    _init()
+def _init():
+    """Schema init with retries: bot + web server import this module at
+    the same moment (see _ensure_wal), so a transient 'database is
+    locked' from the racing process must not crash the import. The DDL
+    is all IF NOT EXISTS, so re-running it is harmless."""
+    for attempt in range(10):
+        try:
+            _init_once()
+            return
+        except sqlite3.OperationalError as exc:
+            if not _is_locked(exc) or attempt == 9:
+                raise
+            time.sleep(0.4)
+
+
+_init()
 
 
 # --------------------------------------------------------------------------
@@ -171,14 +218,23 @@ def downloads_used(telegram_id: int, now: int = None) -> int:
 
 def check_quota(telegram_id: int, username: str = "", first_name: str = "",
                 now: int = None) -> dict:
-    """Return {premium, used, remaining, allowed, plan_expiry} for a user."""
+    """Return {premium, admin, used, remaining, allowed, plan_expiry}.
+
+    The owner/admin (matched against the ADMIN_TELEGRAM_ID /
+    ADMIN_TELEGRAM_USERNAME config, by the passed username or the one
+    already stored for this user) is permanently premium: always
+    allowed, downloads never counted by callers, and the "admin" flag
+    tells the bot / Mini App to skip every ad step and ad-gate."""
     now = now if now is not None else int(time.time())
     user = get_or_create_user(telegram_id, username, first_name)
-    premium = is_premium(user, now)
+    admin = (is_admin_user(telegram_id, username)
+             or is_admin_user(telegram_id, user.get("username", "")))
+    premium = admin or is_premium(user, now)
     used = downloads_used(telegram_id, now)
     remaining = max(0, FREE_LIMIT - used)
     return {
         "premium": premium,
+        "admin": admin,
         "used": used,
         "remaining": remaining,
         "allowed": premium or remaining > 0,

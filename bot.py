@@ -6,7 +6,9 @@ The token is read from the TELEGRAM_BOT_TOKEN environment variable —
 it is NEVER hardcoded, logged, or printed.
 
 Behaviour:
-  /start, /help  -> Hinglish welcome (+ "Open App" button if MINIAPP_URL set)
+  /start         -> Hinglish welcome (+ "Open App" button if MINIAPP_URL set)
+  /help          -> short usage text; /plans -> Premium packs;
+  /status        -> caller's plan + downloads left
   Terabox link   -> resolve with the same resolver as the website; reply with
                     file name, size, Play (HLS) + website-download buttons
   DiskWala link  -> real metadata (temp_info) + honest app-only note
@@ -22,7 +24,7 @@ Optional env:
 
 Usage:
   TELEGRAM_BOT_TOKEN=... python bot.py            # run the bot
-  TELEGRAM_BOT_TOKEN=... python bot.py --setup    # set commands (+ menu btn)
+  TELEGRAM_BOT_TOKEN=... python bot.py --setup    # set profile + commands (+ menu btn)
   TELEGRAM_BOT_TOKEN=... python bot.py --simulate # handler test, no chat spam
 """
 import os
@@ -55,6 +57,29 @@ BOT_AD_URL = os.environ.get("BOT_AD_URL", "").strip() \
 AD_WAIT_SECONDS = 6
 BOT_MAX_SEND_BYTES = 50 * 1000 * 1000   # Telegram bot file-send cap (~50 MB)
 
+# ---------------------------------------------------------------------------
+# Public bot profile — applied from code by setup() / auto_setup()
+# (setMyName / setMyShortDescription / setMyDescription / setMyCommands).
+# Idempotent: Telegram simply overwrites with the same values on re-run.
+# NOTE: a profile PHOTO cannot be set through the Bot API — the owner sets
+# it once via BotFather (/setuserpic) using bot_profile.png in this folder.
+BOT_NAME = "GrabKaro — Terabox Downloader"
+BOT_SHORT_DESCRIPTION = ("Download Terabox videos instantly ⚡ Send a link, "
+                         "get the video here. Free: 3 downloads/day.")
+BOT_DESCRIPTION = (
+    "GrabKaro downloads Terabox videos for you — just send any Terabox "
+    "link and the video arrives right here in chat.\n\n"
+    "✅ Free: 3 downloads every 24 hours\n"
+    "💎 Premium unlimited: ₹21 / 15 days · ₹39 / 30 days\n"
+    "🌐 Website: https://grabkaro.onrender.com"
+)
+BOT_COMMANDS = [
+    {"command": "start", "description": "Start / send a Terabox link"},
+    {"command": "plans", "description": "See Premium plans"},
+    {"command": "status", "description": "My plan & downloads left"},
+    {"command": "help", "description": "How to use GrabKaro"},
+]
+
 URL_RE = re.compile(r'https?://[^\s]+')
 
 
@@ -75,6 +100,17 @@ WELCOME = (
 
 HINT = ("🤔 Ye samajh nahi aaya. Mujhe *Terabox* ya *DiskWala* ka share link "
         "bhejo — main turant details + download buttons dunga.")
+
+HELP_TEXT = (
+    "❓ *GrabKaro kaise use karein*\n\n"
+    "1️⃣ Koi bhi *Terabox link* copy karo\n"
+    "2️⃣ Link yahi chat me bhej do\n"
+    "3️⃣ Video seedha isi chat me aa jayega — download karke save kar lo 🎬\n\n"
+    "🆓 Free: har 24 ghante me *3 downloads*\n"
+    "⭐ Premium (unlimited) ke liye: /plans\n"
+    "📊 Apna plan aur bache hue downloads dekhne ke liye: /status\n"
+    "🌐 Website: https://grabkaro.onrender.com"
+)
 
 
 def api_call(method: str, **params):
@@ -100,12 +136,36 @@ def fmt_date(ts) -> str:
 
 def quota_line(quota: dict) -> str:
     """One-line status shown to the user after a delivered download."""
+    if quota.get("admin"):
+        return ("\n\n👑 *Owner account* — unlimited downloads, "
+                "koi limit nahi, koi ads nahi.")
     if quota["premium"]:
         return (f"\n\n⭐ *Premium active hai* — unlimited downloads "
                 f"(valid till {fmt_date(quota['plan_expiry'])}).")
     return (f"\n\n📊 Free downloads bache: *{quota['remaining']}"
             f"/{userstore.FREE_LIMIT}* (24 ghante me). "
             "Unlimited ke liye /plans dekho.")
+
+
+def status_reply(user: dict) -> dict:
+    """/status — the user's current plan + downloads left."""
+    quota = userstore.check_quota(user["telegram_id"],
+                                  user.get("username", ""),
+                                  user.get("first_name", ""))
+    if quota.get("admin"):
+        text = ("👑 *Owner account*\n"
+                "⭐ Unlimited downloads — koi limit nahi, koi ads nahi.")
+    elif quota["premium"]:
+        text = ("⭐ *Premium active hai*\n"
+                "💎 Unlimited downloads — valid till "
+                f"*{fmt_date(quota['plan_expiry'])}*.")
+    else:
+        text = ("🆓 *Free plan*\n"
+                f"📊 Downloads bache: *{quota['remaining']}"
+                f"/{userstore.FREE_LIMIT}* (24 ghante me)\n"
+                "⭐ Unlimited ke liye /plans dekho — ₹21 me 15 din, "
+                "₹39 me 30 din.")
+    return {"text": text, "parse_mode": "Markdown"}
 
 
 def paywall_reply() -> dict:
@@ -538,7 +598,7 @@ def handle_update(update: dict):
         send_reply(chat_id, reply)
         return
     if text.startswith("/help"):
-        reply = {"text": WELCOME, "parse_mode": "Markdown"}
+        reply = {"text": HELP_TEXT, "parse_mode": "Markdown"}
         mk = start_markup()
         if mk:
             reply["reply_markup"] = mk
@@ -546,6 +606,9 @@ def handle_update(update: dict):
         return
     if text.startswith("/plans"):
         send_reply(chat_id, paywall_reply())
+        return
+    if text.startswith("/status"):
+        send_reply(chat_id, status_reply(user))
         return
     if text.startswith("/cancel"):
         userstore.set_awaiting_plan(uid, "")
@@ -597,15 +660,33 @@ def handle_update(update: dict):
     send_reply(chat_id, build_reply(text))
 
 
+def _profile_steps():
+    """The Bot API calls that make up the public profile, in order."""
+    return [
+        ("setMyName", lambda: api_call("setMyName", name=BOT_NAME)),
+        ("setMyShortDescription", lambda: api_call(
+            "setMyShortDescription", short_description=BOT_SHORT_DESCRIPTION)),
+        ("setMyDescription", lambda: api_call(
+            "setMyDescription", description=BOT_DESCRIPTION)),
+        ("setMyCommands", lambda: api_call(
+            "setMyCommands", commands=BOT_COMMANDS)),
+    ]
+
+
+def apply_profile():
+    """Apply the bot's public profile (name, short + full description,
+    command list). Idempotent — safe to run on every startup / --setup.
+    A profile photo is NOT part of this: the Bot API cannot set one."""
+    for label, fn in _profile_steps():
+        fn()
+        print(f"profile: {label} OK")
+
+
 def setup():
     me = api_call("getMe")
     print(f"getMe OK: @{me.get('username')} ({me.get('first_name')}) id={me.get('id')}")
-    api_call("setMyCommands", commands=[
-        {"command": "start", "description": "Start — link bhejo, download pao"},
-        {"command": "help", "description": "Bot kaise use karein"},
-        {"command": "plans", "description": "Premium — unlimited downloads"},
-    ])
-    print("setMyCommands OK: start, help, plans")
+    apply_profile()
+    print("setMyCommands OK: start, plans, status, help")
     if MINIAPP_URL.startswith("https://"):
         api_call("setChatMenuButton", menu_button={
             "type": "web_app", "text": "📲 Open App",
@@ -617,18 +698,16 @@ def setup():
 
 
 def auto_setup():
-    """Best-effort setup on normal startup: register the /start and /help
-    commands and, when MINIAPP_URL is set, the chat menu button. Every step
-    is wrapped so a failure is only logged — it never stops the bot."""
-    try:
-        api_call("setMyCommands", commands=[
-            {"command": "start", "description": "Start — link bhejo, download pao"},
-            {"command": "help", "description": "Bot kaise use karein"},
-            {"command": "plans", "description": "Premium — unlimited downloads"},
-        ])
-        print("auto-setup: setMyCommands OK (start, help, plans)")
-    except Exception as e:
-        print(f"auto-setup: setMyCommands failed (continuing): {e}")
+    """Best-effort setup on normal startup: apply the public profile
+    (name, descriptions, commands) and, when MINIAPP_URL is set, the
+    chat menu button. Every step is wrapped so a failure is only
+    logged — it never stops the bot."""
+    for label, fn in _profile_steps():
+        try:
+            fn()
+            print(f"auto-setup: {label} OK")
+        except Exception as e:
+            print(f"auto-setup: {label} failed (continuing): {e}")
     if MINIAPP_URL.startswith("https://"):
         try:
             api_call("setChatMenuButton", menu_button={

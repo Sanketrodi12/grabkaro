@@ -569,7 +569,7 @@ PAGE = r"""
 <header class="hero">
   <div class="brand">⬇️ GrabKaro</div>
   <div class="tagline">Free Terabox &amp; DiskWala Link Tool — Play Online or Download in Seconds</div>
-  <div class="pills"><span class="pill">100% Free</span><span class="pill">No Login</span><span class="pill">No App Needed</span></div>
+  <div class="pills"><span class="pill">Free: 3 Downloads Every 24 Hours</span><span class="pill">No Login</span><span class="pill">No App Needed</span></div>
 </header>
 <div class="wrap">
 
@@ -579,7 +579,8 @@ PAGE = r"""
   <h1>Terabox Downloader Online</h1>
   <p>Paste a Terabox or DiskWala link below to <b>play the video online</b> or
      <b>download</b> it straight to your device. No app to install, no account to
-     create — completely free, and it works right in your browser.</p>
+     create — it works right in your browser, with free downloads every day
+     (3 downloads per 24 hours) and Premium unlimited plans available.</p>
 
   <a class="bot-cta" href="https://t.me/Grabmyvideobot" target="_blank" rel="noopener">🚀 Get It Faster on Our Telegram Bot
     <small>@Grabmyvideobot — send a link, get your file right away</small></a>
@@ -642,7 +643,7 @@ PAGE = r"""
   <p>A <b>Terabox Downloader</b> is an online tool that takes any public Terabox share link
      and opens the files inside it right in your browser — with the file name, size and
      thumbnail shown for each file. You do not need to visit the Terabox website or open
-     the Terabox app. GrabKaro is completely free and works in the browser on mobile,
+     the Terabox app. GrabKaro works in the browser on mobile,
      tablet and desktop.</p>
   <p>Terabox itself is a cloud storage service where people store and share large files.
      When someone sends you a Terabox link, it points to a public share page. GrabKaro
@@ -653,7 +654,7 @@ PAGE = r"""
     <h3>⚡ Quick Facts</h3>
     <table>
       <tr><th>Platforms</th><td>Terabox (play + download) and DiskWala (file details)</td></tr>
-      <tr><th>Cost</th><td>100% free — no premium plan, no hidden charges</td></tr>
+      <tr><th>Cost</th><td>Free: 3 downloads every 24 hours — Premium unlimited plans available (₹21 for 15 days, ₹39 for 30 days)</td></tr>
       <tr><th>Login</th><td>Not needed — works with public share links only</td></tr>
       <tr><th>Devices</th><td>Android, iPhone, Windows and Mac — any modern browser</td></tr>
       <tr><th>Video quality</th><td>480p by default for speed; 720p and 1080p available when the video offers them</td></tr>
@@ -665,7 +666,7 @@ PAGE = r"""
 
   <h2>Features of the GrabKaro Terabox Downloader</h2>
   <ul>
-    <li><b>100% Free</b> — no charges, no premium plan, no hidden payments.</li>
+    <li><b>Free Every Day</b> — 3 free downloads every 24 hours, plus Premium unlimited plans (₹21 for 15 days, ₹39 for 30 days) if you need more.</li>
     <li><b>No Login</b> — no Terabox account and no sign-up. Paste the link and you are done.</li>
     <li><b>No App Needed</b> — everything happens in your browser, nothing to install.</li>
     <li><b>Play Online + Download</b> — watch the video in the browser first, then save it if you want it.</li>
@@ -825,8 +826,12 @@ PAGE = r"""
 
   <h2 id="faq">FAQ — Frequently Asked Questions</h2>
   <p class="faq-q">Q1. Is the GrabKaro Terabox Downloader really free?</p>
-  <p>Yes, it is 100% free. There are no charges, no premium plans and no sign-up. The
-     ads shown on this page are what keep the service free for everyone.</p>
+  <p>Yes — GrabKaro is free to use, with no sign-up: you get 3 free downloads every
+     24 hours. If you need more, Premium unlimited plans are available — ₹21 for
+     15 days or ₹39 for 30 days. To go Premium, open our Telegram bot
+     @Grabmyvideobot, choose a plan and pay by UPI; your unlimited plan activates
+     as soon as your payment is verified. The ads shown on this page are what help
+     keep the free downloads free for everyone.</p>
   <p class="faq-q">Q2. Do I need a Terabox account or login?</p>
   <p>No. Public share links need neither a Terabox account nor any login on GrabKaro.
      Just paste the link and get your video.</p>
@@ -962,7 +967,9 @@ function showQuotaNote(q) {
   if (!q) return;
   const note = document.createElement('div');
   note.className = 'note';
-  if (q.premium) {
+  if (q.admin) {
+    note.innerHTML = '👑 <b>Owner account</b> — unlimited downloads, ads off.';
+  } else if (q.premium) {
     const d = q.plan_expiry ? new Date(q.plan_expiry * 1000)
       .toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'}) : '';
     note.innerHTML = '⭐ <b>Premium active</b> — unlimited downloads' +
@@ -1063,7 +1070,7 @@ $('go').onclick = async () => {
       renderPaywall(_pending);
       return;
     }
-    runMiniGate(async () => {
+    const unlockMiniResults = async () => {
       $('go').disabled = false;
       // Results unlock: check the quota on the server (blocked users
       // get the paywall). The download itself is delivered — and
@@ -1080,7 +1087,14 @@ $('go').onclick = async () => {
       } catch (e) { /* UI check is best-effort; the bot enforces on delivery */ }
       renderResult(_pending);
       showQuotaNote(quota);
-    });
+    };
+    // Owner/admin (server flags quota.admin from the initData user):
+    // no pre-roll ad-gate at all — straight to the results.
+    if (_pending.quota && _pending.quota.admin) {
+      await unlockMiniResults();
+      return;
+    }
+    runMiniGate(unlockMiniResults);
     return;
   }
 
