@@ -2,8 +2,8 @@
 """GrabKaro — Terabox + DiskWala link tool (free, no accounts, no paid APIs).
 
 Terabox : anonymous public share-API resolution -> real HLS Play + Download.
-DiskWala: real metadata via DiskWala's public API; download is app-only
-          (DiskWala blocks web downloads) and the UI says so honestly.
+DiskWala: real metadata via DiskWala's public API; downloads for DiskWala
+          files are provided inside the DiskWala app itself.
 
 Run:  PORT=5000 ./venv/bin/python app.py
 """
@@ -63,6 +63,8 @@ def render_page(miniapp: bool = False) -> str:
         html = html.replace("%%AD_TOP%%", ad_html("miniapp_top", "MINI APP TOP"))
         html = html.replace("%%AD_BELOW%%", ad_html("miniapp_below", "MINI APP BELOW"))
         html = html.replace("%%AD_GATE1%%", "").replace("%%AD_GATE2%%", "").replace("%%AD_GATE3%%", "")
+        html = html.replace("%%AD_BLOG1%%", "").replace("%%AD_BLOG2%%", "")
+        html = html.replace("%%VIDEO_AD%%", "")
         html = html.replace("%%SOCIALBAR%%", "")
         html = html.replace("%%EXTRA_HEAD%%",
                             '<script src="https://telegram.org/js/telegram-web-app.js"></script>'
@@ -77,6 +79,9 @@ def render_page(miniapp: bool = False) -> str:
         html = html.replace("%%AD_GATE1%%", ad_html("gate_1", "PROCESSING 1"))
         html = html.replace("%%AD_GATE2%%", ad_html("gate_2", "PROCESSING 2"))
         html = html.replace("%%AD_GATE3%%", ad_html("gate_3", "PROCESSING 3"))
+        html = html.replace("%%AD_BLOG1%%", ad_html("blog_mid_1", "BLOG AD 1"))
+        html = html.replace("%%AD_BLOG2%%", ad_html("blog_mid_2", "BLOG AD 2"))
+        html = html.replace("%%VIDEO_AD%%", AD_SNIPPETS.get("site_video", ""))
         html = html.replace("%%SOCIALBAR%%", AD_SNIPPETS.get("site_socialbar", ""))
         html = html.replace("%%EXTRA_HEAD%%", "")
         html = html.replace("%%EXTRA_SCRIPT%%", "<script>window.__MINIAPP__=false;</script>")
@@ -131,7 +136,7 @@ def health():
 def api_resolve():
     url = (request.get_json(silent=True) or {}).get("url", "").strip()
     if not url:
-        return jsonify({"error": "Link paste karo pehle."}), 400
+        return jsonify({"error": "Please paste a link first."}), 400
     platform = detect_platform(url)
     try:
         if platform == "diskwala":
@@ -155,7 +160,7 @@ def api_resolve():
         return jsonify({"error": str(e)}), 422
     except Exception as e:  # keep the API honest but robust
         return jsonify({"error": f"Resolve failed: {e}"}), 500
-    return jsonify({"error": "Ye link samajh nahi aaya. Terabox ya DiskWala ka public share link bhejo."}), 400
+    return jsonify({"error": "We could not understand that link. Please send a public Terabox or DiskWala share link."}), 400
 
 
 @app.get("/stream/<token>/<int:fs_id>.m3u8")
@@ -265,7 +270,8 @@ def download(token, fs_id):
 
 
 # --------------------------------------------------------------------------
-PAGE = r"""<!DOCTYPE html>
+PAGE = r"""
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -275,97 +281,165 @@ PAGE = r"""<!DOCTYPE html>
 %%EXTRA_HEAD%%
 <style>
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-         background:#0f1420; color:#eef2f7; }
-  .wrap { max-width: 560px; margin: 0 auto; padding: 14px; }
-  h1 { font-size: 22px; margin: 10px 0 4px; }
-  h2 { font-size: 18px; margin: 22px 0 6px; }
-  p { color:#b9c4d4; line-height:1.55; font-size:14.5px; }
-  .brand { font-weight: 800; font-size: 15px; letter-spacing:.4px; color:#ffd34d; }
-  .ad-slot { border: 2px dashed #3d4b66; border-radius: 10px; color:#7f8ea8;
-             text-align:center; padding: 22px 8px; margin: 12px 0; font-size: 12px;
-             letter-spacing: 2px; background:#131a29; }
-  .tool { background:#182136; border:1px solid #2a3556;
-          border-radius: 14px; padding: 16px; margin-top: 10px; }
-  input[type=text] { width:100%; padding: 13px; border-radius: 10px; border:1px solid #33436b;
-                     background:#0f1626; color:#fff; font-size:15px; }
-  button.go { width:100%; margin-top:10px; padding: 13px; border:0; border-radius:10px;
-              background:#ffb300; color:#1a1405; font-size:16px; font-weight:700; cursor:pointer; }
-  button.go:disabled { opacity:.55; }
-  .card { background:#141d31; border:1px solid #2a3556; border-radius:12px;
-          padding:12px; margin-top:12px; }
-  .card img.thumb { width:100%; border-radius:8px; display:block; }
-  .fname { font-weight:700; word-break:break-word; margin:8px 0 2px; }
-  .fmeta { color:#9fb0c9; font-size:13px; margin-bottom:10px; }
+  body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+         background:#f3f5f9; color:#1e293b; }
+  .hero { background: linear-gradient(135deg, #2563eb 0%, #0ea5a4 100%); color:#fff;
+          padding: 26px 16px 30px; text-align:center;
+          border-radius: 0 0 26px 26px; box-shadow: 0 6px 24px rgba(37,99,235,.28); }
+  .hero .brand { font-weight: 800; font-size: 30px; letter-spacing:.3px; }
+  .hero .tagline { color:#dbeafe; font-size: 14.5px; margin-top: 6px; line-height:1.5; }
+  .hero .pills { margin-top: 12px; }
+  .hero .pill { display:inline-block; background: rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.35);
+                color:#fff; font-size:12px; font-weight:600; padding: 4px 11px; border-radius: 99px; margin: 2px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 18px 8px; }
+  .tool-col { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 23px; margin: 4px 0 6px; color:#0f172a; line-height:1.3; }
+  h2 { font-size: 19px; margin: 22px 0 6px; color:#0f172a; }
+  p { color:#475569; line-height:1.6; font-size:14.5px; }
+  .ad-slot { border: 2px dashed #c3cede; border-radius: 12px; color:#94a3b8;
+             text-align:center; padding: 22px 8px; margin: 14px 0; font-size: 12px;
+             letter-spacing: 2px; background:#eef1f6; }
+  .ad-live { margin: 14px 0; text-align:center; }
+  .tool { background:#ffffff; border:1px solid #e2e8f0;
+          border-radius: 16px; padding: 18px 16px; margin-top: 14px;
+          box-shadow: 0 8px 28px rgba(15,23,42,.08); }
+  .tool label { display:block; font-weight:700; font-size:14px; color:#0f172a; margin-bottom:8px; }
+  input[type=text] { width:100%; padding: 13px 14px; border-radius: 11px; border:1.5px solid #cbd5e1;
+                     background:#f8fafc; color:#0f172a; font-size:15px; outline:none; }
+  input[type=text]:focus { border-color:#2563eb; background:#fff; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+  button.go { width:100%; margin-top:11px; padding: 14px; border:0; border-radius:11px;
+              background: linear-gradient(135deg, #f59e0b, #f97316); color:#fff; font-size:16.5px;
+              font-weight:800; cursor:pointer; box-shadow: 0 5px 16px rgba(249,115,22,.35); }
+  button.go:disabled { opacity:.55; box-shadow:none; }
+  .card { background:#ffffff; border:1px solid #e2e8f0; border-radius:14px;
+          padding:12px; margin-top:12px; box-shadow: 0 4px 16px rgba(15,23,42,.06); }
+  .card img.thumb { width:100%; border-radius:9px; display:block; }
+  .fname { font-weight:700; word-break:break-word; margin:8px 0 2px; color:#0f172a; }
+  .fmeta { color:#64748b; font-size:13px; margin-bottom:10px; }
   .row { display:flex; gap:10px; }
-  .row a, .row button { flex:1; text-align:center; padding:11px; border-radius:9px;
+  .row a, .row button { flex:1; text-align:center; padding:11px; border-radius:10px;
                         font-weight:700; text-decoration:none; border:0; cursor:pointer; font-size:15px; }
-  .play { background:#22c55e; color:#06280f; }
-  .dl { background:#3b82f6; color:#eaf2ff; }
-  .open { background:#33436b; color:#eaf2ff; }
+  .play { background:#22c55e; color:#ffffff; box-shadow: 0 4px 12px rgba(34,197,94,.3); }
+  .dl { background:#2563eb; color:#ffffff; box-shadow: 0 4px 12px rgba(37,99,235,.3); }
+  .open { background:#0ea5a4; color:#ffffff; }
   video { width:100%; border-radius:10px; margin-top:10px; background:#000; display:none; }
-  .note { background:#2a2113; border:1px solid #6b5518; color:#ffd98a; border-radius:10px;
+  .note { background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; border-radius:10px;
           padding:10px 12px; font-size:13.5px; margin-top:10px; line-height:1.5; }
-  .err { background:#33161a; border:1px solid #7a2430; color:#ffb3ba; border-radius:10px;
+  .err { background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; border-radius:10px;
          padding:10px 12px; margin-top:12px; font-size:14px; display:none; }
-  .spin { display:none; text-align:center; color:#ffd34d; margin-top:12px; font-size:14px; }
+  .spin { display:none; text-align:center; color:#2563eb; font-weight:600; margin-top:12px; font-size:14px; }
   .bot-cta { display:block; text-align:center; background:#229ed9; color:#fff; font-weight:800;
-             padding:14px; border-radius:12px; text-decoration:none; margin:14px 0 4px;
-             font-size:16.5px; box-shadow:0 4px 18px rgba(34,158,217,.35); }
-  .bot-cta small { display:block; font-weight:500; font-size:12.5px; opacity:.9; margin-top:2px; }
+             padding:14px; border-radius:13px; text-decoration:none; margin:14px 0 4px;
+             font-size:16.5px; box-shadow:0 5px 18px rgba(34,158,217,.35); }
+  .bot-cta small { display:block; font-weight:500; font-size:12.5px; opacity:.92; margin-top:2px; }
   /* --- ad-gate processing screen (website only) --- */
-  #gate { display:none; background:#182136; border:1px solid #2a3556; border-radius:14px;
+  #gate { display:none; background:#ffffff; border:1px solid #e2e8f0; border-radius:14px;
           padding:18px 16px; margin-top:12px; text-align:center; }
-  #gate h3 { margin:4px 0 10px; font-size:18px; }
-  .pbar { height:12px; background:#0f1626; border-radius:99px; overflow:hidden; border:1px solid #33436b; }
-  .pbar > div { height:100%; width:0%; background:linear-gradient(90deg,#ffb300,#ff7847);
+  #gate h3 { margin:4px 0 10px; font-size:18px; color:#0f172a; }
+  .pbar { height:12px; background:#e2e8f0; border-radius:99px; overflow:hidden; }
+  .pbar > div { height:100%; width:0%; background:linear-gradient(90deg,#f59e0b,#f97316);
                 border-radius:99px; transition:width .25s linear; }
-  #gateCount { font-size:30px; font-weight:800; color:#ffd34d; margin:8px 0 2px; }
-  .warn { color:#ff9d9d; font-weight:700; font-size:14px; margin:10px 0; }
-  #continueBtn { width:100%; padding:14px; border:0; border-radius:10px; font-size:16px;
-                 font-weight:800; background:#33436b; color:#8fa2c0; cursor:not-allowed; margin-top:6px; }
-  #continueBtn.ready { background:#22c55e; color:#06280f; cursor:pointer; }
+  #gateCount { font-size:32px; font-weight:800; color:#2563eb; margin:8px 0 2px; }
+  .gate-sub { color:#64748b; font-size:13px; }
+  .warn { color:#dc2626; font-weight:700; font-size:14px; margin:10px 0; }
+  #continueBtn { width:100%; padding:14px; border:0; border-radius:11px; font-size:16px;
+                 font-weight:800; background:#e2e8f0; color:#94a3b8; cursor:not-allowed; margin-top:6px; }
+  #continueBtn.ready { background:#22c55e; color:#fff; cursor:pointer; box-shadow: 0 5px 16px rgba(34,197,94,.35); }
   #botBig { display:none; margin-top:14px; }
   /* --- bottom popup (completion moment) --- */
   #botPopup { position:fixed; left:0; right:0; bottom:0; z-index:50; transform:translateY(110%);
-              transition:transform .45s ease; background:#182136; border-top:2px solid #229ed9;
+              transition:transform .45s ease; background:#ffffff; border-top:3px solid #229ed9;
               border-radius:18px 18px 0 0; padding:18px 16px 22px; text-align:center;
-              box-shadow:0 -8px 30px rgba(0,0,0,.5); max-width:560px; margin:0 auto; }
+              box-shadow:0 -8px 30px rgba(15,23,42,.18); max-width:680px; margin:0 auto; }
   #botPopup.show { transform:translateY(0); }
-  #botPopup .handle { font-size:21px; font-weight:800; color:#fff; }
+  #botPopup .handle { font-size:21px; font-weight:800; color:#0f172a; }
   #botPopup p { margin:6px 0 12px; }
   #botPopup a.open-bot { display:block; background:#229ed9; color:#fff; font-weight:800;
-              padding:13px; border-radius:10px; text-decoration:none; font-size:16px; }
+              padding:13px; border-radius:11px; text-decoration:none; font-size:16px; }
   #botPopup .close-x { position:absolute; top:8px; right:14px; background:none; border:0;
-              color:#8fa2c0; font-size:20px; cursor:pointer; }
-  footer { color:#66788f; font-size:12px; text-align:center; padding: 18px 0 8px; }
+              color:#94a3b8; font-size:20px; cursor:pointer; }
+  /* --- blog article (below the tool) --- */
+  .article { background:#ffffff; border:1px solid #e2e8f0; border-radius:16px;
+             padding: 6px 20px 14px; margin-top: 18px; box-shadow: 0 4px 18px rgba(15,23,42,.05); }
+  .article h2 { margin: 26px 0 8px; padding-top: 20px; border-top: 1px solid #e2e8f0;
+                font-size: 19.5px; color:#0f172a; line-height:1.35; }
+  .article h2:first-child { border-top: 0; padding-top: 8px; margin-top: 14px; }
+  .article h3 { font-size: 16px; margin: 18px 0 6px; color:#2563eb; }
+  .article p { margin: 8px 0; }
+  .article ul, .article ol { color:#475569; line-height:1.65; font-size:14.5px;
+                             padding-left: 22px; margin: 8px 0; }
+  .article li { margin: 5px 0; }
+  .article b, .article strong { color:#0f172a; }
+  .article table { width:100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  .article th, .article td { border:1px solid #e2e8f0; padding: 8px 10px; text-align:left;
+                             color:#475569; line-height:1.45; }
+  .article th { background:#eff6ff; color:#0f172a; }
+  .article tr:nth-child(even) td { background:#f8fafc; }
+  .article .faq-q { font-weight:700; color:#0f172a; margin: 15px 0 4px; font-size:14.5px; }
+  .article .step { display:flex; gap:12px; background:#f8fafc; border:1px solid #e2e8f0;
+                   border-radius:12px; padding:12px 14px; margin:10px 0; }
+  .article .step .num { flex:0 0 auto; width:30px; height:30px; border-radius:50%;
+                        background: linear-gradient(135deg, #2563eb, #0ea5a4); color:#fff;
+                        font-weight:800; font-size:15px; display:flex; align-items:center; justify-content:center; }
+  .article .step p { margin: 3px 0; }
+  /* --- quick facts box + guide teaser cards --- */
+  .article .facts { background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px;
+                    padding: 14px 16px; margin: 16px 0; }
+  .article .facts h3 { margin: 0 0 8px; color:#1e40af; font-size:15px; }
+  .article .facts table { margin: 0; font-size: 13.5px; }
+  .article .facts th, .article .facts td { border: 0; border-bottom: 1px solid #dbeafe;
+                    padding: 6px 8px; background: transparent !important; }
+  .article .facts tr:last-child th, .article .facts tr:last-child td { border-bottom: 0; }
+  .article .facts th { width: 34%; color:#1e40af; }
+  .guide-cards { display:grid; grid-template-columns: 1fr; gap: 12px; margin: 14px 0 6px; }
+  .guide-card { display:block; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px;
+                padding: 14px 16px; text-decoration:none; }
+  .guide-card:hover { border-color:#2563eb; background:#eff6ff; }
+  .guide-card .g-title { font-weight:800; color:#0f172a; font-size:15px; line-height:1.4; }
+  .guide-card .g-sum { color:#64748b; font-size:13.5px; margin-top: 4px; line-height:1.5; }
+  .guide-card .g-go { color:#2563eb; font-weight:700; font-size:13px; margin-top: 6px; }
+  @media (min-width: 760px) {
+    .article { padding: 10px 36px 20px; }
+    .article p, .article ul, .article ol { font-size: 15.5px; }
+    .article h2 { font-size: 22px; }
+    h1 { font-size: 27px; }
+    .guide-cards { grid-template-columns: 1fr 1fr; }
+    .hero .brand { font-size: 36px; }
+  }
+  footer { color:#94a3b8; font-size:12px; text-align:center; padding: 20px 0 10px; line-height:1.6; }
 </style>
 </head>
 <body>
-<div class="wrap">
+<header class="hero">
   <div class="brand">⬇️ GrabKaro</div>
+  <div class="tagline">Free Terabox &amp; DiskWala Link Tool — Play Online or Download in Seconds</div>
+  <div class="pills"><span class="pill">100% Free</span><span class="pill">No Login</span><span class="pill">No App Needed</span></div>
+</header>
+<div class="wrap">
 
   %%AD_TOP%%
 
+  <div class="tool-col">
   <h1>Terabox Downloader Online</h1>
-  <p>Terabox ya DiskWala ka link paste karo — video <b>online play</b> karo aur
-     <b>download</b> karo. No app, no login, bilkul free. Ye tool sach me kaam karta hai:
-     file ki asli details aur asli download, koi nakli button nahi.</p>
+  <p>Paste a Terabox or DiskWala link below to <b>play the video online</b> or
+     <b>download</b> it straight to your device. No app to install, no account to
+     create — completely free, and it works right in your browser.</p>
 
-  <a class="bot-cta" href="https://t.me/Grabmyvideobot" target="_blank" rel="noopener">🚀 Get it faster on our Telegram Bot
-    <small>@Grabmyvideobot — link bhejo, seedha download pao, bina wait</small></a>
+  <a class="bot-cta" href="https://t.me/Grabmyvideobot" target="_blank" rel="noopener">🚀 Get It Faster on Our Telegram Bot
+    <small>@Grabmyvideobot — send a link, get your file right away</small></a>
 
   <div class="tool">
+    <label for="link">Paste your link here</label>
     <input type="text" id="link" placeholder="Paste Terabox / DiskWala link here…" autocomplete="off">
     <button class="go" id="go">▶ Get Video</button>
-    <div class="spin" id="spin">⏳ File dhundh rahe hain… 10-30 second lag sakte hain.</div>
+    <div class="spin" id="spin">⏳ Finding your file… this can take 10–30 seconds.</div>
     <div class="err" id="err"></div>
 
     <div id="gate">
       <h3>⏳ Processing your link…</h3>
       <div class="pbar"><div id="pfill"></div></div>
       <div id="gateCount">20</div>
-      <div style="color:#9fb0c9;font-size:13px;">seconds — aapka download taiyaar ho raha hai</div>
+      <div class="gate-sub">seconds — your download is being prepared</div>
       <div class="warn">⚠️ If you close this page, you will lose your reward.</div>
       %%AD_GATE1%%
       %%AD_GATE2%%
@@ -377,31 +451,279 @@ PAGE = r"""<!DOCTYPE html>
 
     <div id="botBig">
       <a class="bot-cta" href="https://t.me/Grabmyvideobot" target="_blank" rel="noopener">✅ Continue to Telegram Bot
-        <small>Download on Telegram — no waiting, seedha file pao @Grabmyvideobot par</small></a>
+        <small>Download on Telegram — send the link to @Grabmyvideobot and get the file directly</small></a>
     </div>
+  </div>
   </div>
 
   %%AD_BELOW%%
 
-  <h2>Diskwala Video Downloader</h2>
-  <p>DiskWala link paste karne par file ki asli details (name, size, type) turant milti hain.
-     Ek sach baat: <b>DiskWala apni files ka download sirf apne app ke andar deta hai</b> —
-     uska server web download ko block karta hai (app-only secret check). Isliye yahan
-     DiskWala ke liye koi nakli download button nahi dikhega — jo site aapko DiskWala ka
-     "direct download" bolti hai, wo jhooth bol rahi hai ya sirf ads dikha rahi hai.
-     File dekhne ke liye "Open in DiskWala" dabao.</p>
+  <div class="article">
 
-  <h2>Kaise use karein?</h2>
-  <p>1. Terabox / DiskWala app ya chat se share link copy karo.<br>
-     2. Upar box me paste karke <b>Get Video</b> dabao.<br>
-     3. Terabox video ke liye <b>Play</b> se online dekho ya <b>Download</b> se save karo.
-     Folder wale link me har file ke alag buttons milenge.</p>
+  <h2>Terabox Downloader Online — The Easiest Way to Download Videos from a Terabox Link</h2>
+  <p>Millions of people share videos on Terabox every day — movies, web series, courses,
+     study material and personal recordings. But when someone sends you a Terabox link,
+     opening it usually means installing the Terabox app, creating an account and signing
+     in before you can watch anything. <b>GrabKaro Terabox Downloader Online</b> removes all
+     of that: paste the link, and you can <b>play the video online</b> or <b>download</b> it
+     directly in your browser. No app, no login, no fuss.</p>
+  <p>If you only need your video, the tool above is all you need. The guide below explains
+     how this downloader works, the exact steps to download a Terabox video, how DiskWala
+     links are handled, and answers to the questions people ask most often.</p>
 
-  <h2>Note</h2>
-  <p>Sirf wahi files download karo jinka haq tumhare paas hai. Ye tool koi file host nahi
-     karta — video seedha Terabox ke server se tumhare phone tak aata hai.</p>
+  <h2>What Is a Terabox Downloader?</h2>
+  <p>A <b>Terabox Downloader</b> is an online tool that takes any public Terabox share link
+     and opens the files inside it right in your browser — with the file name, size and
+     thumbnail shown for each file. You do not need to visit the Terabox website or open
+     the Terabox app. GrabKaro is completely free and works in the browser on mobile,
+     tablet and desktop.</p>
+  <p>Terabox itself is a cloud storage service where people store and share large files.
+     When someone sends you a Terabox link, it points to a public share page. GrabKaro
+     reads that same public link and gives you a direct path to the video — public share
+     links are meant to be viewable without an account, so no sign-in is ever required.</p>
 
-  <footer>GrabKaro — free Terabox &amp; Diskwala link tool. Files are served by the
+  <div class="facts">
+    <h3>⚡ Quick Facts</h3>
+    <table>
+      <tr><th>Platforms</th><td>Terabox (play + download) and DiskWala (file details)</td></tr>
+      <tr><th>Cost</th><td>100% free — no premium plan, no hidden charges</td></tr>
+      <tr><th>Login</th><td>Not needed — works with public share links only</td></tr>
+      <tr><th>Devices</th><td>Android, iPhone, Windows and Mac — any modern browser</td></tr>
+      <tr><th>Video quality</th><td>480p by default for speed; 720p and 1080p available when the video offers them</td></tr>
+      <tr><th>File storage</th><td>None — files travel directly from the original host to your device</td></tr>
+    </table>
+  </div>
+
+  %%AD_BLOG1%%
+
+  <h2>Features of the GrabKaro Terabox Downloader</h2>
+  <ul>
+    <li><b>100% Free</b> — no charges, no premium plan, no hidden payments.</li>
+    <li><b>No Login</b> — no Terabox account and no sign-up. Paste the link and you are done.</li>
+    <li><b>No App Needed</b> — everything happens in your browser, nothing to install.</li>
+    <li><b>Play Online + Download</b> — watch the video in the browser first, then save it if you want it.</li>
+    <li><b>Fast Processing</b> — file details usually appear within a few seconds.</li>
+    <li><b>Folder Support</b> — if the link points to a whole folder, every file is shown on its own card.</li>
+    <li><b>Real File Details</b> — the correct file name, size and thumbnail for every file.</li>
+    <li><b>Works on Every Device</b> — Android, iPhone, Windows and Mac, in any modern browser.</li>
+    <li><b>Telegram Bot Option</b> — for an even faster route, send the link to @Grabmyvideobot and receive the file there.</li>
+  </ul>
+
+  <h2>Why Use an Online Terabox Downloader Instead of the App?</h2>
+  <p>The Terabox app is fine if you use Terabox every day. But most people only receive a
+     Terabox link once in a while — a movie from a friend, a class recording, a file from a
+     Telegram channel — and for a one-off download, installing an app is a lot of friction.
+     An <b>online Terabox downloader</b> like GrabKaro is built exactly for that moment:</p>
+  <ul>
+    <li><b>No installation, no phone storage used</b> — the app takes up space and keeps
+        running in the background; this tool lives in your browser tab and is gone when
+        you close it.</li>
+    <li><b>No account, no sign-in wall</b> — the app asks you to register before it shows
+        you the file. A public share link needs no account, and neither does GrabKaro.</li>
+    <li><b>No app permissions</b> — nothing here asks for access to your photos, contacts
+        or notifications. You paste one link; that is the only thing the tool ever sees.</li>
+    <li><b>Works where the app cannot</b> — on a friend's phone, a work laptop, an iPhone,
+        or any device where you cannot (or do not want to) install another app.</li>
+    <li><b>See before you save</b> — play the video online first and download only if it
+        is the file you actually wanted, instead of saving a large file blind.</li>
+  </ul>
+  <p>In short: if Terabox is your daily cloud drive, the app makes sense. If someone just
+     sent you a link and you want the video, the online downloader is the shorter path.</p>
+
+  <h2 id="how-to">How to Download a Terabox Video — Step by Step</h2>
+  <div class="step"><div class="num">1</div><p><b>Copy the share link</b> from the Terabox app, WhatsApp, Telegram or wherever you received it. It looks like terabox.com/s/… or 1024terabox.com/s/…</p></div>
+  <div class="step"><div class="num">2</div><p><b>Paste the link</b> into the box at the top of this page.</p></div>
+  <div class="step"><div class="num">3</div><p>Tap <b>Get Video</b>. A short processing screen appears while the tool fetches the file details from Terabox.</p></div>
+  <div class="step"><div class="num">4</div><p>Your file card appears with its name, size and thumbnail. Tap <b>Play</b> to watch it online, or <b>Download</b> to save it to your device.</p></div>
+  <div class="step"><div class="num">5</div><p>For a folder link, every file gets its own Play and Download buttons — pick only the files you need.</p></div>
+  <p>That is all there is to it. The whole process normally takes under a minute. Download
+     speed depends on your internet connection, so a Wi-Fi connection works best for
+     large files.</p>
+
+  <h2 id="devices">How to Download Terabox Files on Android, iPhone and PC</h2>
+  <p>The steps are the same everywhere — copy the link, paste it here, tap Get Video — but
+     where the file lands and how you open it differs a little by device:</p>
+  <h3>On Android</h3>
+  <ol>
+    <li>Open the Terabox link you received and copy the full share link, or copy it straight from the chat where it was sent.</li>
+    <li>Open GrabKaro in Chrome (or any Android browser), paste the link and tap <b>Get Video</b>.</li>
+    <li>Tap <b>Play</b> to watch online, or <b>Download</b> to save the MP4. The file goes to your <b>Downloads</b> folder and appears in your gallery or file manager.</li>
+  </ol>
+  <h3>On iPhone and iPad</h3>
+  <ol>
+    <li>Copy the Terabox share link from the app or chat where you received it.</li>
+    <li>Open GrabKaro in <b>Safari</b>, paste the link and tap <b>Get Video</b>.</li>
+    <li>Tap <b>Play</b> to watch in the browser, or <b>Download</b> and confirm the download. The video is saved in the <b>Files app → Downloads</b>; from there you can share it or save it to Photos.</li>
+  </ol>
+  <h3>On Windows and Mac</h3>
+  <ol>
+    <li>Copy the full Terabox share link.</li>
+    <li>Open GrabKaro in Chrome, Edge, Firefox or Safari, paste the link and click <b>Get Video</b>.</li>
+    <li>Click <b>Play</b> to preview, or <b>Download</b> — the MP4 is saved to your computer's Downloads folder like any normal file.</li>
+  </ol>
+  <p>No software, extension or account is needed on any of these devices — if it has a
+     browser, it can download.</p>
+
+  <h2 id="diskwala">DiskWala Video Downloader — Check DiskWala File Details Online</h2>
+  <p>DiskWala is another popular file-sharing app, and many people search for a
+     <b>Diskwala Video Downloader</b> to check the files shared through it. When you paste
+     a DiskWala link into the tool above, GrabKaro instantly shows you the file details —
+     its <b>name, size, type and uploader</b> — so you can confirm the link points to the
+     file you expected before you open it.</p>
+  <p>DiskWala provides file downloads inside its own app. So for DiskWala links, this
+     tool shows you the complete file details here, along with an <b>Open in DiskWala</b>
+     button that takes you straight to the file in the DiskWala app, where you can view
+     and download it.</p>
+
+  <h2>Terabox vs DiskWala — What Is the Difference?</h2>
+  <table>
+    <tr><th>Point</th><th>Terabox</th><th>DiskWala</th></tr>
+    <tr><td>File details from a pasted link</td><td>✅ Name, size, thumbnail</td><td>✅ Name, size, type, uploader</td></tr>
+    <tr><td>Play online in the browser</td><td>✅ Yes</td><td>Opens in the DiskWala app</td></tr>
+    <tr><td>Download</td><td>✅ Yes, right here on GrabKaro</td><td>Available inside the DiskWala app</td></tr>
+    <tr><td>Login needed for details?</td><td>❌ No, not for public links</td><td>❌ No</td></tr>
+    <tr><td>Folder link support</td><td>✅ Every file listed separately</td><td>Links point to a single file</td></tr>
+  </table>
+  <p>In short: with a Terabox link, everything happens on this page — play and download
+     included. With a DiskWala link, you can check the full file details here and then
+     open the file in the DiskWala app in one tap.</p>
+
+  <h2>Supported Terabox Link Types &amp; Mirrors</h2>
+  <p>Terabox links come in more shapes than most people realise. GrabKaro handles all of
+     the common public ones:</p>
+  <ul>
+    <li><b>Single-file links</b> — the standard share link that points to one video or file,
+        such as <i>terabox.com/s/…</i>. You get one file card with Play and Download.</li>
+    <li><b>Folder links</b> — a link that points to a whole shared folder. Every file
+        inside is listed on its own card, so you can pick only what you need.</li>
+    <li><b>Mirror domains</b> — Terabox runs many mirror domains for the same service, and
+        links from any of them work here: terabox.com, 1024terabox.com, 1024tera.com,
+        terabox.app, teraboxapp.com, mirrobox.com, nephobox.com, freeterabox.com,
+        terabox.fun, 4funbox.com and the other official mirrors.</li>
+    <li><b>Links copied from anywhere</b> — a link copied from the Terabox app, a WhatsApp
+        or Telegram chat, or a web page all work the same way, as long as it is the
+        complete public share link.</li>
+    <li><b>DiskWala links</b> — links in the <i>diskwala.com/app/…</i> format are recognised
+        too, and show the file's name, size, type and uploader.</li>
+  </ul>
+  <p>What does not work — on any tool, not just this one — is a link to a private file
+     that was never shared, a link that has expired, or a file the owner has deleted.
+     If a link fails, ask the sender to share it again as a public link.</p>
+
+  <h2 id="tips">Tips for a Better Download Experience</h2>
+  <h3>Supported Link Formats</h3>
+  <p>GrabKaro recognises almost all public Terabox share domains — terabox.com,
+     1024terabox.com, 1024tera.com, terabox.app, mirrobox.com, nephobox.com and their
+     other mirror domains. Always copy the complete link; a partial link will not work.
+     Only <b>public share links</b> can be opened — a link to a file inside someone's
+     private account cannot be accessed by any tool.</p>
+  <h3>Video Quality — 480p, 720p and 1080p</h3>
+  <p>GrabKaro downloads the video from its online stream. The default quality is
+     <b>480p</b>, because it is the fastest and uses the least mobile data. If you want a
+     higher quality, add it to the end of the play or download link — <b>?q=720</b> for
+     720p or <b>?q=1080</b> for 1080p. If that quality is not available for a video, the
+     tool automatically falls back to the best quality that is. And if a video was
+     uploaded to Terabox in low quality, no tool can increase its original quality.</p>
+  <h3>Common Mistakes That Stop a Download</h3>
+  <ul>
+    <li>Copying only part of the link — always copy the full link.</li>
+    <li>Using a link to a private or deleted file — such files cannot be opened.</li>
+    <li>Closing the page while processing is still running — keep the page open until your download is ready.</li>
+    <li>Downloading a very large file on mobile data — Wi-Fi is faster and more stable.</li>
+  </ul>
+
+  <h2 id="safety">Is Terabox Downloader Safe to Use?</h2>
+  <p>Yes — used the way GrabKaro is built, an online downloader is a safe way to open a
+     share link. A few simple facts explain why, and what to keep in mind on any such
+     tool:</p>
+  <ul>
+    <li><b>Nothing to install</b> — the most common way people pick up harmful software is
+        by installing unknown downloader apps and APKs. GrabKaro runs entirely in your
+        browser, so there is nothing to install and nothing runs on your device.</li>
+    <li><b>No login, nothing to leak</b> — the tool never asks for your Terabox password,
+        your email or any account details, so there is nothing sensitive to lose. Be
+        careful with any site that asks you to "sign in to download" — a public link
+        never needs that.</li>
+    <li><b>No files stored here</b> — videos travel directly from the original host to
+        your device. GrabKaro keeps no copy of anything you download.</li>
+    <li><b>Check the file card first</b> — the name, size and thumbnail are shown before
+        you download. If a link claims to be one video but the card shows a different
+        name or a tiny file size, do not download it — that habit protects you on any
+        platform.</li>
+    <li><b>Respect the content</b> — download only files you have the right to, and be
+        careful about re-sharing other people's private recordings.</li>
+  </ul>
+  <p>Follow those basics and opening a Terabox or DiskWala link here is as safe as
+     opening it anywhere — safer than installing a random app to do the same job.</p>
+
+  <h2 id="faq">FAQ — Frequently Asked Questions</h2>
+  <p class="faq-q">Q1. Is the GrabKaro Terabox Downloader really free?</p>
+  <p>Yes, it is 100% free. There are no charges, no premium plans and no sign-up. The
+     ads shown on this page are what keep the service free for everyone.</p>
+  <p class="faq-q">Q2. Do I need a Terabox account or login?</p>
+  <p>No. Public share links need neither a Terabox account nor any login on GrabKaro.
+     Just paste the link and get your video.</p>
+  <p class="faq-q">Q3. Why does a download sometimes fail?</p>
+  <p>The usual reasons are that the file was deleted, the link is private, or the Terabox
+     server is briefly limiting the link with an anti-bot check. Wait a little and try
+     again — in most cases the file works on the next attempt. A resolved link also stays
+     valid only for a few minutes; if an old result has expired, simply paste the link
+     again.</p>
+  <p class="faq-q">Q4. Can I download a DiskWala video here?</p>
+  <p>DiskWala provides downloads inside its own app, so this page shows you the file
+     details — name, size, type and uploader — together with an <b>Open in DiskWala</b>
+     button that takes you straight to the file in the app.</p>
+  <p class="faq-q">Q5. Does this tool work on mobile?</p>
+  <p>Yes. GrabKaro is built for mobile browsers first — Android or iPhone, just open this
+     page and paste your link. For an even faster experience, you can also use the
+     Telegram bot @Grabmyvideobot.</p>
+  <p class="faq-q">Q6. Does GrabKaro store my files?</p>
+  <p>No. This tool does not host any files — the video travels directly from the original
+     host's server to your device, and nothing is stored here.</p>
+
+  %%AD_BLOG2%%
+
+  <h2>Please Note</h2>
+  <p>Download only the files you have the right to download — your own files, or files
+     that were shared publicly with you. Sharing copyrighted content without permission
+     is not allowed. This tool is only a medium; responsibility for a file rests with the
+     person who shared it and the person who downloads it.</p>
+
+  <h2>Disclaimer</h2>
+  <p>GrabKaro is an independent online tool. It is not affiliated with Terabox, DiskWala
+     or any other service — all names and brands belong to their respective owners and
+     are mentioned here only so you can recognise them. All files remain on their
+     original hosts; GrabKaro stores nothing. The service is provided as-is, without any
+     guarantee.</p>
+
+  <h2>Popular Guides</h2>
+  <p>The most-read guides on this page — jump straight to the one you need:</p>
+  <div class="guide-cards">
+    <a class="guide-card" href="#how-to">
+      <div class="g-title">📥 How to Download a Terabox Video — Step by Step</div>
+      <div class="g-sum">Copy the link, paste it here, and save your video in under a minute.</div>
+      <div class="g-go">Read the guide →</div>
+    </a>
+    <a class="guide-card" href="#devices">
+      <div class="g-title">📱 Download Terabox Files on Android, iPhone and PC</div>
+      <div class="g-sum">Device-wise steps, and where your downloaded file lands on each device.</div>
+      <div class="g-go">Read the guide →</div>
+    </a>
+    <a class="guide-card" href="#diskwala">
+      <div class="g-title">🎬 DiskWala File Details — How It Works</div>
+      <div class="g-sum">Check a DiskWala file's name, size and type online before you open it.</div>
+      <div class="g-go">Read the guide →</div>
+    </a>
+    <a class="guide-card" href="#safety">
+      <div class="g-title">🛡️ Is a Terabox Downloader Safe to Use?</div>
+      <div class="g-sum">Why no-install and no-login matters, and the checks to make on any tool.</div>
+      <div class="g-go">Read the guide →</div>
+    </a>
+  </div>
+
+  </div>
+
+  <footer>GrabKaro — free Terabox &amp; Diskwala link tool.<br>Files are served by the
   original hosts; we store nothing.</footer>
 </div>
 
@@ -409,7 +731,7 @@ PAGE = r"""<!DOCTYPE html>
   <button class="close-x" id="popClose" aria-label="Close">✕</button>
   <div style="font-size:26px;">🤖</div>
   <div class="handle">@Grabmyvideobot</div>
-  <p>Tumhara download Telegram par aur bhi fast milega —<br>bot ko link bhejo, seedha file pao.</p>
+  <p>Your download is even faster on Telegram —<br>send the link to the bot and get the file directly.</p>
   <a class="open-bot" href="https://t.me/Grabmyvideobot" target="_blank" rel="noopener">Open Telegram Bot</a>
 </div>
 
@@ -429,7 +751,7 @@ let _pending = null, _pendingErr = null, _resolveDone = false, _countDone = fals
 function renderResult(data) {
   if (data.platform === 'terabox') renderTerabox(data);
   else if (data.platform === 'diskwala') renderDiskwala(data);
-  else throw new Error('Ye link samajh nahi aaya.');
+  else throw new Error('We could not understand that link.');
 }
 
 function finishGate() {
@@ -452,7 +774,7 @@ $('go').onclick = async () => {
   err.style.display = 'none'; res.innerHTML = '';
   $('botBig').style.display = 'none';
   $('botPopup').classList.remove('show');
-  if (!url) { err.textContent = 'Pehle link paste karo.'; err.style.display='block'; return; }
+  if (!url) { err.textContent = 'Please paste a link first.'; err.style.display='block'; return; }
   $('go').disabled = true;
 
   const fetchPromise = (async () => {
@@ -460,7 +782,7 @@ $('go').onclick = async () => {
       const r = await fetch('/api/resolve', {method:'POST',
         headers:{'Content-Type':'application/json'}, body: JSON.stringify({url})});
       const data = await r.json();
-      if (!r.ok) throw new Error(data.error || 'Kuch gadbad ho gayi.');
+      if (!r.ok) throw new Error(data.error || 'Something went wrong.');
       _pending = data;
     } catch (e) { _pendingErr = e.message; }
     _resolveDone = true;
@@ -519,7 +841,7 @@ function renderTerabox(data) {
     const card = document.createElement('div'); card.className = 'card';
     if (f.is_dir) {
       card.innerHTML = `<div class="fname">📁 ${esc(f.name)}</div>
-        <div class="fmeta">Folder hai — andar ki file ka alag link bhejo.</div>`;
+        <div class="fmeta">This is a folder — please share a link to a file inside it.</div>`;
     } else {
       card.innerHTML = `
         ${f.thumb ? `<img class="thumb" src="${f.thumb}" alt="">` : ''}
@@ -552,11 +874,11 @@ function renderDiskwala(d) {
     <div class="fmeta">Size: ${human(d.size)} · Type: ${d.type || d.extension}
       ${d.uploader ? ' · Uploader: ' + esc(d.uploader) : ''}</div>
     <div class="row"><a class="open" href="${d.open_url}" target="_blank" rel="noopener">Open in DiskWala</a></div>
-    <div class="note">⚠️ Sach ye hai: DiskWala download sirf apne app me deta hai — web
-    download uska server block karta hai. Isliye yahan koi nakli Download button nahi hai.</div>`;
+    <div class="note">Downloads for DiskWala files are available inside the DiskWala app — tap “Open in DiskWala” to view this file there.</div>`;
   res.appendChild(card);
 }
 </script>
+%%VIDEO_AD%%
 </body>
 </html>
 """

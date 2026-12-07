@@ -14,8 +14,9 @@ Behaviour:
 
 Optional env:
   MINIAPP_URL     public https URL of the Mini App (…/miniapp). When set,
-                  /start gets a Web App button and `bot.py --setup` also sets
-                  the chat menu button to open it.
+                  /start gets a Web App button and the bot registers the
+                  commands (+ the chat menu button) automatically on
+                  startup — `bot.py --setup` does the same on demand.
   PUBLIC_BASE_URL public base URL of the website, used for the
                   "Download on Website" button (deep link with ?url=).
 
@@ -181,6 +182,30 @@ def setup():
               "(set it after the website is deployed, then re-run --setup).")
 
 
+def auto_setup():
+    """Best-effort setup on normal startup: register the /start and /help
+    commands and, when MINIAPP_URL is set, the chat menu button. Every step
+    is wrapped so a failure is only logged — it never stops the bot."""
+    try:
+        api_call("setMyCommands", commands=[
+            {"command": "start", "description": "Start — link bhejo, download pao"},
+            {"command": "help", "description": "Bot kaise use karein"},
+        ])
+        print("auto-setup: setMyCommands OK (start, help)")
+    except Exception as e:
+        print(f"auto-setup: setMyCommands failed (continuing): {e}")
+    if MINIAPP_URL.startswith("https://"):
+        try:
+            api_call("setChatMenuButton", menu_button={
+                "type": "web_app", "text": "📲 Open App",
+                "web_app": {"url": MINIAPP_URL}})
+            print(f"auto-setup: setChatMenuButton OK -> {MINIAPP_URL}")
+        except Exception as e:
+            print(f"auto-setup: setChatMenuButton failed (continuing): {e}")
+    else:
+        print("auto-setup: menu button skipped (MINIAPP_URL not set)")
+
+
 def simulate():
     for sample in ("https://1024terabox.com/s/1BafdBgHAcnGtrBGDjw1xnw",
                    "https://www.diskwala.com/app/6b14edbfd1b63d653ed47f0a",
@@ -203,6 +228,7 @@ def main():
         return
     me = api_call("getMe")
     print(f"Bot live: @{me.get('username')} — polling…")
+    auto_setup()
     offset = None
     while True:
         try:
