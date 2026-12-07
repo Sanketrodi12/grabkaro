@@ -8,19 +8,23 @@ DiskWala: real metadata via DiskWala's public API; downloads for DiskWala
 Run:  PORT=5000 ./venv/bin/python app.py
 """
 import base64
+import json
 import os
 import re
 import secrets
 import subprocess
+import tempfile
 import threading
 import time
+from urllib.parse import parse_qs
 
 import requests
-from flask import Flask, Response, jsonify, render_template_string, request, stream_with_context
+from flask import Flask, Response, jsonify, render_template_string, request, send_file, stream_with_context
 
 from ads import AD_SNIPPETS
 from diskwala_resolver import DiskwalaError, resolve_diskwala
 from terabox_resolver import (UA, TeraboxError, list_files, resolve_share)
+import userstore
 
 BOT_URL = "https://t.me/Grabmyvideobot"
 
@@ -103,6 +107,80 @@ def detect_platform(url: str) -> str:
     return "unknown"
 
 
+# --------------------------------------------------------------------------
+# Telegram identity (Mini App) + free-limit / premium paywall.
+# The website (/) has no Telegram identity and stays unlimited, as before.
+def parse_telegram_user(init_data: str):
+    """Extract the user object from Telegram WebApp initData.
+
+    Defensive parsing only (full HMAC signature validation is optional
+    for v1): any malformed input simply yields None = anonymous.
+    """
+    if not init_data:
+        return None
+    try:
+        fields = parse_qs(init_data, strict_parsing=False)
+        raw = (fields.get("user") or [""])[0]
+        if not raw:
+            return None
+        u = json.loads(raw)
+        tid = int(u["id"])
+        return {"id": tid,
+                "username": u.get("username", "") or "",
+                "first_name": u.get("first_name", "") or ""}
+    except Exception:
+        return None
+
+
+def paywall_payload(quota: dict) -> dict:
+    plans = []
+    for key in ("pack15", "pack30"):
+        p = userstore.PLANS[key]
+        plans.append({"key": key, "price": p["price"], "days": p["days"],
+                      "label": p["label"], "upi_link": userstore.upi_link(key),
+                      "bot_link": f"{BOT_URL}?start={key}"})
+    return {"platform": "paywall", "quota": quota,
+            "upi_id": userstore.UPI_ID, "plans": plans,
+            "free_limit": userstore.FREE_LIMIT}
+
+
+def assemble_mp4(share, file_info, quality="480"):
+    """Fetch one file's HLS segments and remux them to an MP4 on disk.
+
+    Returns (tmpdir, mp4_path, filename, size); the caller owns tmpdir
+    and must delete it. Used by the /download route and by the bot —
+    Mini App downloads are delivered through the bot chat because
+    Telegram's in-app webview blocks browser (Content-Disposition)
+    downloads, while inline HLS playback works fine there.
+    """
+    ent = {"share": share, "segments": {}}
+    segs = get_segments(ent, file_info["fs_id"], quality)
+    name = re.sub(r'[\\/:*?"<>|]', "_", file_info["name"])
+    if not name.lower().endswith(".mp4"):
+        name = os.path.splitext(name)[0] + ".mp4"
+    tmpdir = tempfile.mkdtemp(prefix="grabkaro_")
+    ts_path = os.path.join(tmpdir, "in.ts")
+    mp4_path = os.path.join(tmpdir, "out.mp4")
+    try:
+        with open(ts_path, "wb") as fh:
+            for seg in segs:
+                r = share.session.get(seg["url"], headers={"User-Agent": UA},
+                                      stream=True, timeout=60)
+                try:
+                    for chunk in r.iter_content(1 << 16):
+                        fh.write(chunk)
+                finally:
+                    r.close()
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", ts_path,
+                        "-c", "copy", "-movflags", "+faststart",
+                        mp4_path], check=True, timeout=1200)
+    except Exception:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+    return tmpdir, mp4_path, name, os.path.getsize(mp4_path)
+
+
 def _cache_get(token: str):
     ent = CACHE.get(token)
     if not ent or time.time() - ent["created"] > CACHE_TTL:
@@ -138,12 +216,32 @@ def health():
     return jsonify({"ok": True})
 
 
+@app.get("/upi_qr.png")
+def upi_qr():
+    """The owner's UPI QR image, shown on the Mini App paywall."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "static_upi_qr.png")
+    if not os.path.exists(path):
+        return Response("QR not configured.", status=404)
+    return send_file(path, mimetype="image/png")
+
+
 @app.post("/api/resolve")
 def api_resolve():
-    url = (request.get_json(silent=True) or {}).get("url", "").strip()
+    body = request.get_json(silent=True) or {}
+    url = body.get("url", "").strip()
     if not url:
         return jsonify({"error": "Please paste a link first."}), 400
     platform = detect_platform(url)
+    # Telegram identity exists only inside the Mini App (initData). The
+    # website sends none -> tg_user is None -> unlimited, exactly as before.
+    tg_user = parse_telegram_user(body.get("init_data", ""))
+    quota = None
+    if tg_user and platform == "terabox":
+        quota = userstore.check_quota(tg_user["id"], tg_user["username"],
+                                      tg_user["first_name"])
+        if not quota["allowed"]:
+            return jsonify(paywall_payload(quota))
     try:
         if platform == "diskwala":
             return jsonify(resolve_diskwala(url))
@@ -152,7 +250,9 @@ def api_resolve():
             files = list_files(share)
             token = secrets.token_urlsafe(9)
             CACHE[token] = {"share": share, "files": files,
-                            "segments": {}, "created": time.time()}
+                            "segments": {}, "created": time.time(),
+                            "tg_user_id": tg_user["id"] if tg_user else None,
+                            "counted": False}
             out_files = []
             for f in files:
                 item = dict(f)
@@ -160,13 +260,43 @@ def api_resolve():
                 if not f["is_dir"]:
                     item["play_url"] = f"/stream/{token}/{f['fs_id']}.m3u8"
                     item["download_url"] = f"/download/{token}/{f['fs_id']}"
+                    if tg_user:
+                        # Telegram's webview blocks browser downloads, so
+                        # the Mini App's Download button deep-links to the
+                        # bot, which delivers the file into the chat.
+                        payload = f"dl_{share.surl}_{f['fs_id']}"
+                        if len(payload) <= 64:
+                            item["bot_download_link"] = f"{BOT_URL}?start={payload}"
                 out_files.append(item)
-            return jsonify({"platform": "terabox", "token": token, "files": out_files})
+            out = {"platform": "terabox", "token": token, "files": out_files}
+            if quota is not None:
+                out["quota"] = quota
+            return jsonify(out)
     except (TeraboxError, DiskwalaError) as e:
         return jsonify({"error": str(e)}), 422
     except Exception as e:  # keep the API honest but robust
         return jsonify({"error": f"Resolve failed: {e}"}), 500
     return jsonify({"error": "We could not understand that link. Please send a public Terabox or DiskWala share link."}), 400
+
+
+@app.post("/api/miniapp/consume")
+def api_miniapp_consume():
+    """Mini App calls this when results unlock (post ad-gate). It only
+    CHECKS the quota: the actual file delivery — and with it the download
+    counting — happens in the bot chat (Telegram's webview blocks browser
+    downloads, so the Mini App Download button deep-links to the bot).
+    Blocked users get the paywall payload here."""
+    body = request.get_json(silent=True) or {}
+    ent = _cache_get(body.get("token", ""))
+    if not ent:
+        return jsonify({"error": "Link expired, please resolve again."}), 410
+    tid = ent.get("tg_user_id")
+    if not tid:
+        return jsonify({"ok": True, "quota": None})
+    quota = userstore.check_quota(tid)
+    if not quota["allowed"]:
+        return jsonify(paywall_payload(quota)), 402
+    return jsonify({"ok": True, "quota": quota})
 
 
 @app.get("/stream/<token>/<int:fs_id>.m3u8")
@@ -222,6 +352,21 @@ def download(token, fs_id):
     ent = _cache_get(token)
     if not ent:
         return Response("Link expired, please resolve again.", status=410)
+    # Free-limit backstop for Mini App users: if the post-gate consume
+    # step did not count this delivery, enforce + count it right here,
+    # at the moment the download actually starts.
+    tid = ent.get("tg_user_id")
+    if tid and not ent.get("counted"):
+        quota = userstore.check_quota(tid)
+        if not quota["allowed"]:
+            return Response(
+                "Free download limit reached (3 per 24 hours). "
+                "Please take a Premium pack in the app or the bot "
+                "@Grabmyvideobot (/plans) for unlimited downloads.",
+                status=402)
+        if not quota["premium"]:
+            userstore.record_download(tid)
+        ent["counted"] = True
     file_info = next((f for f in ent["files"] if f["fs_id"] == fs_id), None)
     if not file_info:
         return Response("file not found", status=404)
@@ -809,7 +954,58 @@ function runMiniGate(done) {
 function renderResult(data) {
   if (data.platform === 'terabox') renderTerabox(data);
   else if (data.platform === 'diskwala') renderDiskwala(data);
+  else if (data.platform === 'paywall') renderPaywall(data);
   else throw new Error('We could not understand that link.');
+}
+
+function showQuotaNote(q) {
+  if (!q) return;
+  const note = document.createElement('div');
+  note.className = 'note';
+  if (q.premium) {
+    const d = q.plan_expiry ? new Date(q.plan_expiry * 1000)
+      .toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'}) : '';
+    note.innerHTML = '⭐ <b>Premium active</b> — unlimited downloads' +
+      (d ? ' (valid till ' + d + ')' : '') + '.';
+  } else {
+    note.innerHTML = '📊 Free downloads bache: <b>' + q.remaining + '/' +
+      (q.remaining + q.used) + '</b> (24 ghante me). Unlimited ke liye /plans ' +
+      'bot me dekho, ya limit khatm hone par packs yahi dikhenge.';
+  }
+  const res = $('results');
+  res.insertBefore(note, res.firstChild);
+}
+
+function renderPaywall(d) {
+  const res = $('results');
+  res.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'card';
+  head.innerHTML = `<div class="fname">🚫 Free downloads khatm ho gaye!</div>
+    <div class="fmeta">Har 24 ghante me ${d.free_limit || 3} free downloads milte hain.
+    Premium lo — unlimited downloads, bina wait ke.</div>
+    <img src="/upi_qr.png" alt="UPI QR code" onerror="this.style.display='none'"
+      style="width:210px;max-width:70%;display:block;margin:10px auto 4px;border-radius:10px;">
+    <div class="fmeta" style="text-align:center">📷 QR scan karke pay karo — amount pack ke
+    hisaab se dalna (₹21 ya ₹39), ya neeche pack ke UPI button se seedha pay karo.</div>`;
+  res.appendChild(head);
+  (d.plans || []).forEach(p => {
+    const card = document.createElement('div'); card.className = 'card';
+    card.innerHTML = `
+      <div class="fname">⭐ ${esc(p.label)} Unlimited — ₹${p.price}</div>
+      <div class="fmeta">UPI ID: <b>${esc(d.upi_id)}</b> · Amount: <b>₹${p.price}</b> (exact yahi bhejna)</div>
+      <div class="row">
+        <a class="play" href="${esc(p.upi_link)}">💳 UPI se Pay Karo</a>
+        <a class="dl" href="${esc(p.bot_link)}" target="_blank" rel="noopener">✅ Paid? Bot me Claim Karo</a>
+      </div>
+      <div class="note">Payment ke baad dusra button dabakar bot kholo — wahan apna
+        <b>UTR / Transaction ID</b> bhejna, admin verify karke tumhara plan activate kar dega.</div>`;
+    card.querySelector('.dl').onclick = (e) => {
+      if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openTelegramLink) {
+        e.preventDefault(); Telegram.WebApp.openTelegramLink(p.bot_link);
+      }
+    };
+    res.appendChild(card);
+  });
 }
 
 function finishGate() {
@@ -841,7 +1037,8 @@ $('go').onclick = async () => {
   const fetchPromise = (async () => {
     try {
       const r = await fetch('/api/resolve', {method:'POST',
-        headers:{'Content-Type':'application/json'}, body: JSON.stringify({url})});
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({url,
+          init_data: (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) || ''})});
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Something went wrong.');
       _pending = data;
@@ -860,9 +1057,29 @@ $('go').onclick = async () => {
       err.textContent = '❌ ' + _pendingErr; err.style.display = 'block';
       return;
     }
-    runMiniGate(() => {
+    if (_pending && _pending.platform === 'paywall') {
+      // Free limit already reached — no gate, straight to the packs.
       $('go').disabled = false;
+      renderPaywall(_pending);
+      return;
+    }
+    runMiniGate(async () => {
+      $('go').disabled = false;
+      // Results unlock: check the quota on the server (blocked users
+      // get the paywall). The download itself is delivered — and
+      // counted — by the bot, because Telegram's webview blocks
+      // browser downloads.
+      let quota = _pending.quota || null;
+      try {
+        const r = await fetch('/api/miniapp/consume', {method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({token: _pending.token})});
+        const cd = await r.json();
+        if (cd.platform === 'paywall') { renderPaywall(cd); return; }
+        if (cd.quota) quota = cd.quota;
+      } catch (e) { /* UI check is best-effort; the bot enforces on delivery */ }
       renderResult(_pending);
+      showQuotaNote(quota);
     });
     return;
   }
@@ -911,15 +1128,27 @@ function renderTerabox(data) {
       card.innerHTML = `<div class="fname">📁 ${esc(f.name)}</div>
         <div class="fmeta">This is a folder — please share a link to a file inside it.</div>`;
     } else {
+      // In the Mini App, Download must go through the bot chat (the
+      // Telegram webview blocks browser downloads); on the website the
+      // direct /download link works as before.
+      const useBot = window.__MINIAPP__ && f.bot_download_link;
       card.innerHTML = `
         ${f.thumb ? `<img class="thumb" src="${f.thumb}" alt="">` : ''}
         <div class="fname">🎬 ${esc(f.name)}</div>
         <div class="fmeta">Size: ${f.size_h || human(f.size)}</div>
         <div class="row">
           <button class="play">▶ Play</button>
-          <a class="dl" href="${f.download_url}">⬇ Download</a>
+          <a class="dl" href="${useBot ? f.bot_download_link : f.download_url}"${useBot ? ' target="_blank" rel="noopener"' : ''}>⬇ Download</a>
         </div>
+        ${useBot ? '<div class="fmeta">📩 Download dabane par file hamare Telegram bot ki chat me bhej di jayegi.</div>' : ''}
         <video controls playsinline></video>`;
+      if (useBot) {
+        card.querySelector('.dl').onclick = (e) => {
+          if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openTelegramLink) {
+            e.preventDefault(); Telegram.WebApp.openTelegramLink(f.bot_download_link);
+          }
+        };
+      }
       const vid = card.querySelector('video');
       card.querySelector('.play').onclick = () => {
         vid.style.display = 'block';
