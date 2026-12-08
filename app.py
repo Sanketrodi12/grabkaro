@@ -21,7 +21,7 @@ from urllib.parse import parse_qs
 import requests
 from flask import Flask, Response, jsonify, render_template_string, request, send_file, stream_with_context
 
-from ads import AD_SNIPPETS
+from ads import AD_SNIPPETS, DIRECT_LINK_URL
 from diskwala_resolver import DiskwalaError, resolve_diskwala
 from terabox_resolver import (UA, TeraboxError, list_files, resolve_share)
 import userstore
@@ -93,8 +93,10 @@ def render_page(miniapp: bool = False) -> str:
         html = html.replace("%%AD_BLOG2%%", ad_html("blog_mid_2", "BLOG AD 2"))
         html = html.replace("%%VIDEO_AD%%", AD_SNIPPETS.get("site_video", ""))
         html = html.replace("%%SOCIALBAR%%", AD_SNIPPETS.get("site_socialbar", ""))
-        html = html.replace("%%EXTRA_HEAD%%", "")
-        html = html.replace("%%EXTRA_SCRIPT%%", "<script>window.__MINIAPP__=false;</script>")
+        html = html.replace("%%EXTRA_HEAD%%", AD_SNIPPETS.get("site_popunder", ""))
+        html = html.replace("%%EXTRA_SCRIPT%%",
+                            "<script>window.__MINIAPP__=false;"
+                            f"window.__DIRECT_LINK__='{DIRECT_LINK_URL}';</script>")
     return html
 
 
@@ -1162,6 +1164,12 @@ function renderTerabox(data) {
             e.preventDefault(); Telegram.WebApp.openTelegramLink(f.bot_download_link);
           }
         };
+      } else if (window.__DIRECT_LINK__) {
+        // Website download: also open the Adsterra Direct Link in a new
+        // tab (the anchor's own href still starts the real download).
+        card.querySelector('.dl').addEventListener('click', () => {
+          window.open(window.__DIRECT_LINK__, '_blank');
+        });
       }
       const vid = card.querySelector('video');
       card.querySelector('.play').onclick = () => {

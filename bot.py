@@ -50,10 +50,11 @@ PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # Ad step before free-tier deliveries: a short "preparing" message with
-# one button to this URL, then a brief wait. Owner-swappable via env —
-# point it at an Adsterra Direct Link later if wanted.
+# one button to this URL, then a brief wait. Owner-swappable via env.
+# Fallback is the Adsterra Direct Link "GrabKaro Direct Link" (32736534),
+# wired 2026-12-08 so the sponsor step earns per click.
 BOT_AD_URL = os.environ.get("BOT_AD_URL", "").strip() \
-    or "https://grabkaro.onrender.com"
+    or "https://auctionr.org/4/ffe2af8ffca634c06448843491c26657"
 AD_WAIT_SECONDS = 6
 BOT_MAX_SEND_BYTES = 50 * 1000 * 1000   # Telegram bot file-send cap (~50 MB)
 

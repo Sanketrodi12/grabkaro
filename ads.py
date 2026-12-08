@@ -82,6 +82,17 @@ _NATIVE = '''<script async fetchpriority="high" data-cfasync="false" src="https:
 
 _SOCIALBAR = '''<script data-cfasync="false" src="https://bellnewyork.org/14/b93cdd83eda45b4e6f73f49608d6257d"></script>'''
 
+# Popunder (placement 32736474, "GrabKaro Popunder", added 2026-12-08).
+# Site-level script — goes in <head> of the WEBSITE only (not the Mini App).
+# This is the format that pays per page visit (CPM), unlike banners.
+_POPUNDER = '''<script data-cfasync="false" src="https://accountut.com/1/3f70162f1d91d5e8223e6d4feb02ae73"></script>'''
+
+# Adsterra Direct Link / Smartlink "GrabKaro Direct Link" (ID 32736534,
+# added 2026-12-08). Opened in a new tab when a website visitor clicks
+# Download, and used as the bot's free-tier "Visit Sponsor" step
+# (bot.py reads it as the BOT_AD_URL fallback).
+DIRECT_LINK_URL = "https://auctionr.org/4/ffe2af8ffca634c06448843491c26657"
+
 _BANNER_468x60 = '''<script>
   atOptions = {
     'key' : 'd75ce53acd4d52b756077ceceb5c4a10',
@@ -132,6 +143,7 @@ AD_SNIPPETS = {
     "blog_mid_1": _BANNER_300x250,
     "blog_mid_2": _BANNER_160x600,
     "site_video": "",
+    "site_popunder": _POPUNDER,
     "miniapp_top": _BANNER_320x50,
     "miniapp_below": _BANNER_300x250,
 }
